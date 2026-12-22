@@ -7,7 +7,10 @@ import pytest
 from fastapi import HTTPException
 
 from swap import db, mcp_app, orders, repository, web
-from swap.clients.evm import CHAINS, TRANSFER_TOPIC, Erc20Transfer, parse_logs
+import httpx
+
+from swap.clients import evm as evm_mod
+from swap.clients.evm import CHAINS, TRANSFER_TOPIC, Erc20Transfer, EvmClient, parse_logs
 from swap.config import settings
 from swap.models import OrderStatus
 from swap.services import alerts, aml, watcher
@@ -29,6 +32,8 @@ def evm_env(monkeypatch):
     web._hits.clear()
     web._recent.clear()
     web._web_service = None
+    watcher._evm_failing_since.clear()
+    watcher._evm_stall_alerted.clear()
     sent = []
 
     async def fake_send(text):
@@ -192,6 +197,74 @@ async def test_rpc_failure_keeps_cursor(fresh_db, evm_env):
     fake.fail = True
     await watcher._scan_evm(fake)                         # logged, not raised
     assert await repository.get_chain_cursor("base") == 42
+
+
+def _client_with(monkeypatch, statuses):
+    """EvmClient over a mock transport that answers with the given HTTP statuses in turn."""
+    monkeypatch.setattr(evm_mod, "RETRY_DELAYS", (0, 0))
+    calls = []
+
+    def handler(request):
+        code = statuses[min(len(calls), len(statuses) - 1)]
+        calls.append(code)
+        return httpx.Response(code, json={"jsonrpc": "2.0", "id": 1, "result": "0x2a"})
+
+    c = EvmClient(CHAINS["base"])
+    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return c, calls
+
+
+async def test_rpc_retries_transient_errors(monkeypatch):
+    c, calls = _client_with(monkeypatch, [403, 429, 200])
+    assert await c.block_number() == 42
+    assert calls == [403, 429, 200]
+
+
+async def test_rpc_gives_up_after_retries(monkeypatch):
+    c, calls = _client_with(monkeypatch, [403])
+    with pytest.raises(httpx.HTTPStatusError):
+        await c.block_number()
+    assert len(calls) == 3                                  # 1 try + 2 retries
+
+
+async def test_rpc_does_not_retry_client_errors(monkeypatch):
+    c, calls = _client_with(monkeypatch, [400])
+    with pytest.raises(httpx.HTTPStatusError):
+        await c.block_number()
+    assert calls == [400]
+
+
+async def test_stalled_scan_alerts_once_then_recovers(fresh_db, evm_env, monkeypatch):
+    await repository.set_chain_cursor("base", 1_000 - CHAINS["base"].confirmations)
+    now = [0.0]
+    monkeypatch.setattr(watcher.time, "monotonic", lambda: now[0])
+    fake = FakeEvm()
+    fake.fail = True
+    for t in (0, 300, 601, 900):                            # alert at 10 min, only once
+        now[0] = t
+        await watcher._scan_evm(fake)
+    stalled = [m for m in evm_env if "scan failing" in m]
+    assert len(stalled) == 1 and "base" in stalled[0] and "10 min" in stalled[0]
+    fake.fail = False
+    await watcher._scan_evm(fake)
+    assert any("base USDC scan recovered" in m for m in evm_env)
+    fake.fail = True                                        # a new outage starts a new clock
+    now[0] = 1_000
+    await watcher._scan_evm(fake)
+    assert len([m for m in evm_env if "scan failing" in m]) == 1
+
+
+async def test_short_outage_does_not_alert(fresh_db, evm_env, monkeypatch):
+    await repository.set_chain_cursor("base", 1_000 - CHAINS["base"].confirmations)
+    now = [0.0]
+    monkeypatch.setattr(watcher.time, "monotonic", lambda: now[0])
+    fake = FakeEvm()
+    fake.fail = True
+    await watcher._scan_evm(fake)
+    fake.fail = False
+    now[0] = 30
+    await watcher._scan_evm(fake)
+    assert not [m for m in evm_env if "scan" in m]
 
 
 async def test_scanner_idle_when_rail_disabled(fresh_db, evm_env, monkeypatch):

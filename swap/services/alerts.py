@@ -127,3 +127,17 @@ async def reserve_low(available: float, watermark: float) -> None:
 @_safe
 async def reserve_recovered(available: float) -> None:
     await send(f"✅ EMC reserve recovered: available {available:.2f}")
+
+
+@_safe
+async def evm_scan_stalled(chain: str, minutes: int, error: str) -> None:
+    await send(
+        f"⚠️ {chain} USDC scan failing for {minutes} min: {error[:200]}\n"
+        f"Payments are not lost (scan resumes from its cursor), but {chain} orders are "
+        f"not being matched. Check the RPC ({chain}_rpc_url)."
+    )
+
+
+@_safe
+async def evm_scan_recovered(chain: str) -> None:
+    await send(f"✅ {chain} USDC scan recovered")

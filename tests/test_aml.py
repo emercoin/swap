@@ -1,5 +1,4 @@
 """AML: OFAC list parsing + the OFAC/Tether screen logic."""
-import pytest
 
 from swap.services import aml
 

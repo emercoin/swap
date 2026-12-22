@@ -14,6 +14,8 @@ Verified against the live endpoints (read-only) on 2026-12-22.
 """
 from __future__ import annotations
 
+import asyncio
+
 from dataclasses import dataclass
 
 import httpx
@@ -56,6 +58,10 @@ class Erc20Transfer:
     from_address: str      # 0x…, lower-case
     amount: float          # USDC
     block: int
+
+
+RETRY_STATUSES = {403, 408, 429, 500, 502, 503, 504}
+RETRY_DELAYS = (1.0, 3.0)                       # seconds; a tick is 15 s
 
 
 class RpcError(RuntimeError):
@@ -101,10 +107,24 @@ class EvmClient:
         await self._client.aclose()
 
     async def _call(self, method: str, params: list):
-        self._id += 1
-        resp = await self._client.post(self.chain.rpc_url, json={
-            "jsonrpc": "2.0", "id": self._id, "method": method, "params": params})
-        resp.raise_for_status()
+        # Free public RPCs throw the odd 403 / 429 / 5xx / reset. Retrying the same
+        # provider is safe (reads only); a different provider is not used on purpose:
+        # free ones cap eth_getLogs at ~100 blocks or rate-limit it, and mixing a
+        # lagging node's head with another's logs could skip blocks.
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            self._id += 1
+            try:
+                resp = await self._client.post(self.chain.rpc_url, json={
+                    "jsonrpc": "2.0", "id": self._id, "method": method, "params": params})
+                if resp.status_code in RETRY_STATUSES and attempt < len(RETRY_DELAYS):
+                    await asyncio.sleep(RETRY_DELAYS[attempt])
+                    continue
+                resp.raise_for_status()
+                break
+            except httpx.TransportError:
+                if attempt == len(RETRY_DELAYS):
+                    raise
+                await asyncio.sleep(RETRY_DELAYS[attempt])
         body = resp.json()
         if "error" in body:
             raise RpcError(f"{self.chain.name} {method}: {body['error'].get('message')}")

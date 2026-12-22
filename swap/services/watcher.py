@@ -19,9 +19,11 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 
+import httpx
+
 from .. import orders, repository
 from ..clients.adapter import AdapterClient
-from ..clients.evm import CHAINS, EvmClient
+from ..clients.evm import CHAINS, EvmClient, RpcError
 from ..clients.trongrid import TronGridClient
 from ..config import settings
 from ..models import OrderStatus
@@ -34,6 +36,9 @@ POLL_INTERVAL_SECONDS = 15
 # Max eth_getLogs windows per chain per tick: catches up after downtime without one
 # tick hogging the loop (1000-block windows → 5000 blocks ≈ 2.8 h of Base per tick).
 EVM_MAX_CHUNKS_PER_TICK = 5
+EVM_STALL_ALERT_SECONDS = 600                   # alert when a chain's scan keeps failing this long
+_evm_failing_since: dict[str, float] = {}       # chain -> monotonic time of first failure in a row
+_evm_stall_alerted: set[str] = set()
 
 
 async def run(stop: asyncio.Event) -> None:
@@ -145,8 +150,30 @@ async def _scan_evm(client: EvmClient) -> None:
                 await _process_evm_transfer(client, t)
             cursor = to
             await repository.set_chain_cursor(chain.name, cursor)
-    except Exception:
+    except (httpx.HTTPError, RpcError) as e:      # provider trouble: one line, not a traceback
+        log.warning("%s scan failed: %s (resumes from the cursor next tick)", chain.name, e)
+        await _evm_scan_failed(chain.name, str(e))
+        return
+    except Exception as e:
         log.exception("%s scan failed (resumes from the cursor next tick)", chain.name)
+        await _evm_scan_failed(chain.name, repr(e))
+        return
+    await _evm_scan_ok(chain.name)
+
+
+async def _evm_scan_failed(chain: str, error: str) -> None:
+    now = time.monotonic()
+    since = _evm_failing_since.setdefault(chain, now)
+    if now - since >= EVM_STALL_ALERT_SECONDS and chain not in _evm_stall_alerted:
+        _evm_stall_alerted.add(chain)
+        await alerts.evm_scan_stalled(chain, int((now - since) // 60), error)
+
+
+async def _evm_scan_ok(chain: str) -> None:
+    _evm_failing_since.pop(chain, None)
+    if chain in _evm_stall_alerted:
+        _evm_stall_alerted.discard(chain)
+        await alerts.evm_scan_recovered(chain)
 
 
 async def _process_evm_transfer(client: EvmClient, t) -> None:
