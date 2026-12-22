@@ -1,0 +1,97 @@
+# swap — full description
+# Source: https://swap.emercoin.com/llms.txt
+
+## What swap is
+
+swap (swap.emercoin.com) is a minimal cashier exposing one primitive: take USDT
+(TRON) or USDC (Base, Ethereum) and deliver EMC (Emercoin's coin) at a fixed rate to a destination Emercoin
+address. It is positioned as **"pay for a service"**, not as an exchange: there is no
+order book, no quoting, no account, and no KYC at the supported amounts. The operator
+accepts personal liability; amounts are deliberately small.
+
+The destination address is opaque to swap: it can be a **service's** own address (so
+the service renders its product on that EMC and its users only ever pay USDT, never
+touching a wallet), or the **user's own** address (a raw on-ramp).
+
+There are two ways to pay: **x402** (an agent signs a USDC authorization on Base and
+gets EMC in the same call — no tag, no gas for the payer) and a **plain transfer** of
+an exact tagged amount from any wallet (USDT on TRON, USDC on Base or Ethereum).
+
+## The primitive
+
+    buy_emc_x402(amount_usdc, destination_emc_address [, payment]) ->
+        no payment: x402 v2 terms (scheme exact, USDC on Base, payTo, amount)
+        with payment: verify -> settle on-chain -> deliver EMC -> order + receipt
+
+    buy_emc(amount_usdt, destination_emc_address, network) ->
+        a shared deposit address + an EXACT amount to pay on that network
+        -> on confirmed payment, deliver EMC (amount × rate) to the destination
+        -> notify the caller (signed callback for services; the page/agent polls)
+
+- Rate: fixed **1 USDT = 1 USDC = 10 EMC** (live value from get_swap_config).
+- Denominations: TRON **5 / 10 USDT** (below ~5, TRON gas dominates); Base
+  **1 / 5 / 10 USDC**; Ethereum **1 / 5 / 10 USDC**; x402 **1 / 5 / 10 USDC**.
+- Confirmations: TRON finality (~19 blocks); Base 30 blocks (~1 min); Ethereum 12
+  blocks (~2.5 min). x402 settles synchronously through the facilitator.
+- EMC is delivered on Emercoin mainnet. With x402 it is sent only after the USDC
+  settlement succeeds; an authorization is bound to one order by its nonce, so a
+  retried payment returns the same order and is never charged or delivered twice.
+
+## How payments are matched (and why)
+
+For plain transfers, all buyers on a network pay to **one shared deposit address**
+(TRON; one EVM address for Base and Ethereum); each order is identified by a
+**unique per-order amount tag** — the buyer pays an exact figure such as 5.000001,
+and the watcher matches the incoming transfer by that exact amount. This was chosen
+over a fresh deposit address per order because TRON is account-based: sweeping many
+addresses costs $2–4 of TRX each and a transfer to a fresh address costs ~2× gas,
+penalising every first-time buyer. The tag is unique only among active orders on
+the same network, so a completed/expired order frees its figure for reuse. On Base
+and Ethereum the tag is never a round figure (at least +0.000001), because round
+amounts on that address are x402 settlements.
+
+Consequence, stated in the offer: payments are **one-way, exact-amount, single
+transfer, with NO refunds**. An amount that matches no open order (wrong figure, or a
+payment after the order expired) is recorded but not attributed and not refunded.
+
+## Compliance (AML)
+
+Before any EMC is delivered, the payer is screened against the OFAC SDN
+sanctioned-address lists (TRON and EVM, refreshed periodically) and the token
+issuer's live on-chain freeze list (Tether USDT isBlackListed on TRON, Circle USDC
+isBlacklisted on Base / Ethereum). A plain-transfer hit puts the order on hold; an
+x402 payer on the list is refused before anything is charged.
+
+## Three ways to use it
+
+1. **MCP (AI agents)** — a keyless MCP exchanger over Streamable HTTP at
+   https://swap.emercoin.com/mcp (protocol 2026-07-28, stateless; the 2025
+   initialize handshake still works). Tools: get_swap_config (networks, amounts,
+   rate), buy_emc_x402 (x402: terms in a PaymentRequired result, payment in
+   _meta["x402/payment"], receipt in _meta["x402/payment-response"]), buy_emc (plain
+   transfer on tron / base / ethereum; optional idempotency_key for safe retries),
+   get_order_status (poll by token), cancel_order (drop an unpaid order). No account,
+   no API key, no callback.
+
+2. **HTTP / REST (services)** — POST /x402/buy is x402 over HTTP (402 with a
+   PAYMENT-REQUIRED header, retry with PAYMENT-SIGNATURE, receipt in
+   PAYMENT-RESPONSE). POST /buy_emc with an X-API-Key returns the TRON deposit
+   address and exact amount; GET /order/{id} polls; on settlement swap POSTs an
+   HMAC-signed callback the service verifies with its per-service secret. Idempotent
+   by (service, ref).
+
+3. **Web (humans)** — an exchanger page (pick USDT on TRON or USDC on Base /
+   Ethereum and an amount, enter an EMC address, pay the exact figure, watch it
+   settle) and an offer/terms page. No login.
+
+## Where it fits
+
+swap is part of the wider effort to use **Emercoin as an identity and memory layer
+for AI agents** (see https://ai.emercoin.com). Emercoin is a public blockchain (live
+since 2013) whose flagship feature is NVS (Name-Value Storage), powering EmerDNS,
+EmerSSL and EmerSSH. swap is the payment on-ramp that lets agents and services
+acquire EMC to use that layer.
+
+- Source code: https://github.com/emercoin/swap
+- Agent gateway: https://ai.emercoin.com
+- Emercoin ecosystem: https://emercoin.com
