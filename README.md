@@ -6,7 +6,7 @@ calling services; swap knows nothing about NVS/DNS/subscriptions.
 ```
 buy_emc(amount, destination_emc_address, network, ...)
   → collect an exact tagged amount on a shared deposit address
-    (USDT on TRON, or USDC on Base / Ethereum)
+    (USDC on Base / Ethereum, or USDT on Ethereum / TRON)
   → on confirmation, deliver EMC (fixed rate ×10) to destination
   → notify the caller (SIGNED callback for keyed services; others poll)
 
@@ -82,8 +82,8 @@ available as keyed **REST** (for services, with a signed callback) and a keyless
 | Topic | Decision |
 |-------|----------|
 | Rate | static **1 USDT = 1 USDC = 10 EMC** |
-| Amounts | **fixed denominations per network**: TRON 5/10 USDT (below 5 TRON gas dominates), Base 1/5/10 USDC, Ethereum 1/5/10 USDC, x402 1/5/10 USDC. Validated against the exact set |
-| Rails | **USDT TRC20 (TRON)**; **USDC on Base / Ethereum** by plain transfer; **x402** (USDC on Base, facilitator-settled) |
+| Amounts | **fixed denominations per network**: TRON 5/10 USDT (below 5 TRON gas dominates), Base 1/5/10 USDC, Ethereum 1/5/10 USDC or USDT, x402 1/5/10 USDC. Validated against the exact set |
+| Rails | **USDC on Base / Ethereum** and **USDT on Ethereum (ERC20)** by plain transfer; **USDT TRC20 (TRON)**; **x402** (USDC on Base, facilitator-settled) |
 | Payment match | plain transfer: **one shared deposit address per chain family + unique per-order amount tag** (EVM tags never round — the address also receives x402). x402: the signed authorization's nonce |
 | EMC delivery | via **emercoin adapter** `POST /wallet/send` (`X-Internal-Key`) |
 | Callback signature | **HMAC-SHA256** over canonical body, per-service secret |
@@ -111,7 +111,7 @@ swap/
   clients/
     adapter.py     EMC delivery + balance via emercoin adapter
     trongrid.py    TRC20 deposit watcher source (TronGrid)
-    evm.py         USDC deposit source on Base / Ethereum (JSON-RPC eth_getLogs)
+    evm.py         USDC (Base / Ethereum) + USDT (Ethereum) deposit source (JSON-RPC eth_getLogs)
   tron/
     hd.py          HD derivation of deposit addresses (BIP44, coin 195)
   services/
@@ -156,7 +156,7 @@ environment before they are wired into the watcher.
 > Payment rails (2026-12-22): **x402** — verified end-to-end on Base Sepolia (real
 > EIP-3009 signature, settled by the x402.org facilitator, replay → same order),
 > live on Base mainnet via the PayAI facilitator. **USDC plain transfer** on Base /
-> Ethereum — scanner verified against live public RPC; tags never round because the
+> Ethereum (USDT on Ethereum added 2026-12-24, same scanner) — scanner verified against live public RPC; tags never round because the
 > EVM deposit address is shared with x402. Operator Telegram alerts cover sales,
 > stuck/held orders, unmatched payments and a low EMC reserve.
 

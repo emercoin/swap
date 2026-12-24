@@ -92,19 +92,22 @@ class Settings(BaseSettings):
     x402_max_timeout_seconds: int = 300            # how long a signed authorization may wait
     public_url: str = "https://swap.emercoin.com"  # names the paid resource in 402 terms
 
-    # Plain USDC transfer rail (clients/evm.py + watcher): a human sends USDC on an EVM
+    # Plain EVM transfer rails (clients/evm.py + watcher): a human sends USDC / USDT on an EVM
     # chain to the shared `evm_deposit_address`; payments are matched by amount tag like
     # TRON. Tags are NEVER the round figure (always +1 micro-USDC or more), so a round
     # x402 settlement or a round transfer to the same address can't match an order.
     # Off unless enabled AND the address is set.
     evm_enabled: bool = False
     evm_deposit_address: str = ""                  # may equal x402_pay_to (shared treasury)
-    evm_networks: list[str] = ["base", "ethereum"]
+    # Rails, not chains: `ethereum` = USDC on Ethereum, `ethereum_usdt` = USDT on
+    # Ethereum (same chain, RPC and deposit address; its own token and amount tags).
+    evm_networks: list[str] = ["base", "ethereum", "ethereum_usdt"]
     # The buyer pays gas in ETH: fractions of a cent on Base; on Ethereum ~1 cent at
     # 0.1 gwei (Dec 2026) but it can spike — drop 1 here if L1 gas makes it absurd.
     evm_allowed_amounts: dict[str, list[float]] = {
         "base": [1.0, 5.0, 10.0],
         "ethereum": [1.0, 5.0, 10.0],
+        "ethereum_usdt": [1.0, 5.0, 10.0],
     }
     # mainnet.base.org rate-limits eth_getLogs; publicnode serves recent ranges keyless.
     base_rpc_url: str = "https://base-rpc.publicnode.com"

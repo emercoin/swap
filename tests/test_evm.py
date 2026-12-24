@@ -1,6 +1,7 @@
-"""Plain USDC rail (base / ethereum): log parsing, per-network denominations and
-never-round tags, the cursor-driven scanner (match, unmatched, x402 skip, AML,
+"""Plain EVM transfer rails (USDC on base / ethereum, USDT on ethereum): log parsing,
+per-network denominations and never-round tags, the cursor-driven scanner (match, unmatched, x402 skip, AML,
 chunking, RPC failure), the expiry grace, and the web / MCP surfaces."""
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -25,7 +26,7 @@ def evm_env(monkeypatch):
     monkeypatch.setattr(settings, "deposit_address", "TSharedDepositAddr")
     monkeypatch.setattr(settings, "evm_enabled", True)
     monkeypatch.setattr(settings, "evm_deposit_address", EVM_ADDR)
-    monkeypatch.setattr(settings, "evm_networks", ["base", "ethereum"])
+    monkeypatch.setattr(settings, "evm_networks", ["base", "ethereum", "ethereum_usdt"])
     monkeypatch.setattr(settings, "emc_reserve_check", False)
     monkeypatch.setattr(settings, "web_pow_enabled", False)
     monkeypatch.setattr(settings, "evm_scan_chunk_blocks", 100)
@@ -68,12 +69,12 @@ class FakeEvm:
             raise RuntimeError("rpc down")
         return self.head
 
-    async def usdc_transfers_to(self, address, frm, to):
+    async def token_transfers_to(self, address, frm, to):
         assert address == EVM_ADDR
         self.windows.append((frm, to))
         return [t for t in self.transfers if frm <= t.block <= to]
 
-    async def usdc_is_blacklisted(self, address):
+    async def is_blacklisted(self, address):
         return address.lower() in self.blacklisted
 
 
@@ -115,12 +116,13 @@ async def test_evm_tags_are_never_round_and_per_network(fresh_db, evm_env):
 def test_default_denominations():
     from swap.config import Settings
     amounts = Settings().evm_allowed_amounts
-    assert amounts["base"] == amounts["ethereum"] == [1.0, 5.0, 10.0]
+    assert amounts["base"] == amounts["ethereum"] == amounts["ethereum_usdt"] == [1.0, 5.0, 10.0]
 
 
 async def test_network_denominations_and_switches(fresh_db, evm_env, monkeypatch):
     monkeypatch.setattr(settings, "evm_allowed_amounts",
-                        {"base": [1.0, 5.0, 10.0], "ethereum": [5.0, 10.0]})
+                        {"base": [1.0, 5.0, 10.0], "ethereum": [5.0, 10.0],
+                         "ethereum_usdt": [1.0, 5.0, 10.0]})
     with pytest.raises(orders.OrderError, match="on ethereum"):
         await _order(1.0, "ethereum", "x1")             # a network can drop a denomination
     with pytest.raises(orders.OrderError, match="on tron"):
@@ -247,7 +249,7 @@ async def test_stalled_scan_alerts_once_then_recovers(fresh_db, evm_env, monkeyp
     assert len(stalled) == 1 and "base" in stalled[0] and "10 min" in stalled[0]
     fake.fail = False
     await watcher._scan_evm(fake)
-    assert any("base USDC scan recovered" in m for m in evm_env)
+    assert any("base scan recovered" in m for m in evm_env)
     fake.fail = True                                        # a new outage starts a new clock
     now[0] = 1_000
     await watcher._scan_evm(fake)
@@ -302,14 +304,15 @@ async def test_paid_evm_order_is_delivered_with_usdc_sale_alert(fresh_db, evm_en
 
     await watcher._deliver_confirmed(Adapter())
     assert (await repository.get_order(o.order_id))["status"] == OrderStatus.EMC_DELIVERED
-    assert any("for 5.000001 USDC (base)" in t for t in evm_env)
+    assert any("for 5.000001 USDC (Base)" in t for t in evm_env)
 
 
 # --- surfaces ----------------------------------------------------------------
 
 async def test_web_order_status_cancel_and_config(fresh_db, evm_env, monkeypatch):
     monkeypatch.setattr(settings, "evm_allowed_amounts",
-                        {"base": [1.0, 5.0, 10.0], "ethereum": [5.0, 10.0]})
+                        {"base": [1.0, 5.0, 10.0], "ethereum": [5.0, 10.0],
+                         "ethereum_usdt": [1.0, 5.0, 10.0]})
     await web.ensure_web_service()
     resp = await web.web_create_order(web.WebOrderRequest(
         amount_usdt=1.0, destination_emc_address=EMC, network="base"), _req())
@@ -327,9 +330,13 @@ async def test_web_order_status_cancel_and_config(fresh_db, evm_env, monkeypatch
 
     cfg = await web.web_config()
     nets = {n.network: n for n in cfg.networks}
-    assert set(nets) == {"tron", "base", "ethereum"}
+    # display order: USDC Base, USDC Ethereum, USDT Ethereum, USDT TRON
+    assert [(n.network, n.asset) for n in cfg.networks] == [
+        ("base", "USDC"), ("ethereum", "USDC"), ("ethereum_usdt", "USDT"), ("tron", "USDT")]
     assert nets["base"].allowed_amounts == [1.0, 5.0, 10.0]
-    assert nets["base"].token_contract == CHAINS["base"].usdc
+    assert nets["base"].token_contract == CHAINS["base"].token
+    assert nets["ethereum_usdt"].token_contract == "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+    assert nets["ethereum_usdt"].confirmations == CHAINS["ethereum"].confirmations
     assert nets["tron"].asset == "USDT" and nets["ethereum"].deposit_address == EVM_ADDR
 
 
@@ -352,3 +359,60 @@ async def test_mcp_buy_emc_with_network(fresh_db, evm_env):
     assert out.network == "ethereum" and out.amount_usdt == 5.000001
     cfg = await mcp_app.get_swap_config()
     assert "ethereum" in {n.network for n in cfg.networks}
+
+
+# --- USDT on Ethereum --------------------------------------------------------
+
+async def test_usdt_ethereum_rail_is_separate_from_usdc(fresh_db, evm_env):
+    """Same chain and deposit address as USDC on Ethereum, but its own token, tags,
+    cursor, AML issuer (Tether) and labels."""
+    usdc = await _order(5.0, "ethereum", "e1")
+    usdt = await _order(5.0, "ethereum_usdt", "u1")
+    assert usdc.amount_usdt == usdt.amount_usdt == 5.000001      # tags are per rail
+    assert (usdt.asset, usdt.network, usdt.deposit_address) == ("USDT", "ethereum_usdt", EVM_ADDR)
+    await repository.set_chain_cursor("ethereum_usdt", 0)
+    await watcher._scan_evm(FakeEvm(chain="ethereum_usdt", head=200,
+                                    transfers=[_t(5.000001, 10, chain="ethereum_usdt")]))
+    assert (await repository.get_order(usdt.order_id))["status"] == OrderStatus.CONFIRMED
+    assert (await repository.get_order(usdc.order_id))["status"] == OrderStatus.AWAITING_PAYMENT
+    assert await repository.get_chain_cursor("ethereum") is None
+    await watcher._scan_evm(FakeEvm(chain="ethereum_usdt", head=300,
+                                    transfers=[_t(9.0, 250, tx="0x09", chain="ethereum_usdt")]))
+    assert any("Unmatched payment: 9 USDT (Ethereum)" in t for t in evm_env)
+
+
+async def test_usdt_ethereum_tether_freeze_goes_to_aml_hold(fresh_db, evm_env):
+    o = await _order(5.0, "ethereum_usdt", "u1")
+    frozen = "0x" + "3" * 40
+    await repository.set_chain_cursor("ethereum_usdt", 0)
+    await watcher._scan_evm(FakeEvm(chain="ethereum_usdt", head=200, blacklisted=[frozen],
+                                    transfers=[_t(5.000001, 10, frm=frozen, chain="ethereum_usdt")]))
+    assert (await repository.get_order(o.order_id))["status"] == OrderStatus.AML_HOLD
+    assert any(f"#{o.order_id} on AML hold" in t and "tether" in t for t in evm_env)
+
+
+async def test_usdt_ethereum_client_uses_tether_contract_and_rpc(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append((str(request.url), json.loads(request.content)))
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": "0x" + "0" * 63 + "1"})
+
+    c = EvmClient(CHAINS["ethereum_usdt"])
+    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert await c.is_blacklisted(SENDER)
+    url, body = seen[0]
+    assert url.rstrip("/") == settings.ethereum_rpc_url.rstrip("/")
+    call = body["params"][0]
+    assert call["to"] == "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+    assert call["data"].startswith("0xe47d6060")                 # Tether isBlackListed
+
+
+async def test_order_status_and_alert_label_for_usdt_ethereum(fresh_db, evm_env):
+    await web.ensure_web_service()
+    resp = await web.web_create_order(web.WebOrderRequest(
+        amount_usdt=5.0, destination_emc_address=EMC, network="ethereum_usdt"), _req())
+    st = await web.web_order_status(resp.token)
+    assert (st.rail, st.asset, st.deposit_address) == ("ethereum_usdt", "USDT", EVM_ADDR)
+    assert alerts._asset({"rail": "ethereum_usdt"}) == "USDT (Ethereum)"
+    assert alerts._asset({"rail": "base"}) == "USDC (Base)"

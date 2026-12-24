@@ -21,6 +21,7 @@ import logging
 
 import httpx
 
+from ..clients.evm import CHAINS
 from ..config import settings
 
 log = logging.getLogger("swap.alerts")
@@ -74,7 +75,10 @@ def _asset(order) -> str:
         rail = order["rail"]
     except (KeyError, IndexError):
         return "USDT"
-    return {"tron": "USDT"}.get(rail, f"USDC ({rail})")
+    if rail == "tron":
+        return "USDT"
+    chain = CHAINS.get(rail)
+    return f"{chain.asset} ({chain.label})" if chain else f"USDC ({rail})"
 
 
 @_safe
@@ -131,13 +135,15 @@ async def reserve_recovered(available: float) -> None:
 
 @_safe
 async def evm_scan_stalled(chain: str, minutes: int, error: str) -> None:
+    c = CHAINS.get(chain)
+    rpc = f"{(c.network or c.name) if c else chain}_rpc_url"
     await send(
-        f"⚠️ {chain} USDC scan failing for {minutes} min: {error[:200]}\n"
+        f"⚠️ {chain} deposit scan failing for {minutes} min: {error[:200]}\n"
         f"Payments are not lost (scan resumes from its cursor), but {chain} orders are "
-        f"not being matched. Check the RPC ({chain}_rpc_url)."
+        f"not being matched. Check the RPC ({rpc})."
     )
 
 
 @_safe
 async def evm_scan_recovered(chain: str) -> None:
-    await send(f"✅ {chain} USDC scan recovered")
+    await send(f"✅ {chain} scan recovered")

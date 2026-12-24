@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.emercoin/swap",
   "title": "Emercoin swap",
-  "description": "Buy EMC with USDC (x402 on Base, Base, Ethereum) or USDT (TRON). Keyless cashier for AI agents.",
+  "description": "Buy EMC with USDC (x402, Base, Ethereum) or USDT (Ethereum, TRON). Keyless cashier for AI agents.",
   "version": "0.2.0",
   "repository": {
     "url": "https://github.com/emercoin/swap",

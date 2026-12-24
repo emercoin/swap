@@ -63,16 +63,18 @@ def screen_evm(address: str) -> AmlResult:
 
 
 async def screen_evm_full(address: str, evm) -> AmlResult:
-    """EVM sender screen for the plain USDC rail: OFAC, then Circle's live USDC
-    freeze list on that chain. Same best-effort policy as the Tether check."""
+    """EVM sender screen for a plain transfer rail: OFAC, then the token issuer's
+    live freeze list on that chain (Circle for USDC, Tether for USDT). Same
+    best-effort policy as the TRON Tether check."""
     res = screen_evm(address)
     if not res.clear:
         return res
     try:
-        if await evm.usdc_is_blacklisted(address):
-            return AmlResult(clear=False, source="circle")
+        if await evm.is_blacklisted(address):
+            return AmlResult(clear=False, source=evm.chain.blacklist_source)
     except Exception as exc:
-        log.warning("AML: Circle check failed for %s (treating as clear): %s", address, exc)
+        log.warning("AML: %s freeze check failed for %s (treating as clear): %s",
+                    evm.chain.blacklist_source, address, exc)
     return AmlResult(clear=True)
 
 

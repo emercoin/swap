@@ -62,7 +62,7 @@ mcp = MCPServer(
         "Buy EMC, no account needed. Two ways to pay: (1) USDC via x402 — call "
         "buy_emc_x402, pay the returned terms, retry with the payment; EMC is sent in "
         "the same call, no gas needed. (2) a plain transfer — buy_emc (network tron = "
-        "USDT TRC20, or base / ethereum = USDC) returns a deposit address and an EXACT "
+        "USDT TRC20, base / ethereum = USDC, ethereum_usdt = USDT on Ethereum) returns a deposit address and an EXACT "
         "amount to send (one-way, no refunds), then poll "
         "get_order_status by token until 'notified'; cancel_order drops an unpaid order. "
         "get_swap_config lists rates, denominations and which ways are enabled."
@@ -164,7 +164,7 @@ class _NoRequest:
 async def get_swap_config() -> WebConfigResponse:
     """Return the payment networks, denominations and fixed rate for buying EMC.
     `networks` lists every network buy_emc accepts (tron = USDT TRC20; base / ethereum
-    = USDC), each with its deposit address and the exact amounts it takes;
+    = USDC; ethereum_usdt = USDT ERC20), each with its deposit address and the exact amounts it takes;
     `allowed_amounts` is the TRON set (fixed denominations, not a free range); `min_usdt`/`max_usdt` are its
     bounds and emc_per_usdt is the rate (EMC you receive = amount_usdt × emc_per_usdt).
     Call this first to choose a valid amount for buy_emc. Read-only — it neither creates
@@ -204,8 +204,8 @@ async def buy_emc(
     ] = "",
     network: web.Network = "tron",
 ) -> WebOrderResponse:
-    """Open an order to buy EMC with USDT on TRON (default) or USDC on Base / Ethereum
-    (`network`) and get back the shared `deposit_address` plus the EXACT `amount_usdt`
+    """Open an order to buy EMC with USDT on TRON (default), USDC on Base / Ethereum or
+    USDT on Ethereum (`network`) and get back the shared `deposit_address` plus the EXACT `amount_usdt`
     to send (in the returned `asset`). This does NOT move funds:
     you then transfer that exact figure (it is your order's matching tag) to the
     deposit address; on confirmed payment, EMC (amount_usdt × rate) is delivered to

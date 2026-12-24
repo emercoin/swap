@@ -11,10 +11,10 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
   <meta name="theme-color" content="#7c3aed">
-  <meta name="description" content="Pay USDT (TRON) or USDC (Base, Ethereum), receive EMC at your Emercoin address. A fixed-rate on-ramp: one exact transfer, no account, no refunds. REST API, MCP and x402 for services and AI agents.">
+  <meta name="description" content="Pay USDC (Base, Ethereum) or USDT (Ethereum, TRON), receive EMC at your Emercoin address. A fixed-rate on-ramp: one exact transfer, no account, no refunds. REST API, MCP and x402 for services and AI agents.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="swap — USDT / USDC → EMC">
-  <meta property="og:description" content="Pay USDT (TRON) or USDC (Base, Ethereum), receive EMC at your Emercoin address. Fixed rate, one exact transfer.">
+  <meta property="og:description" content="Pay USDC (Base, Ethereum) or USDT (Ethereum, TRON), receive EMC at your Emercoin address. Fixed rate, one exact transfer.">
   <meta property="og:url" content="https://swap.emercoin.com/">
   <link rel="alternate" type="application/json" title="OpenAPI" href="/openapi.json">
   <link rel="stylesheet" href="/style.css">
@@ -25,7 +25,7 @@
     <div class="brand"><b>&#9679;</b> emer<span>coin</span> swap</div>
     <div class="accent"></div>
     <h1>USDT / USDC → EMC</h1>
-    <p class="sub">Pay <b>USDT</b> on TRON or <b>USDC</b> on Base or Ethereum, receive
+    <p class="sub">Pay <b>USDC</b> on Base or Ethereum, or <b>USDT</b> on Ethereum or TRON, receive
       <b>EMC</b> at your Emercoin address. Fixed rate, one exact transfer — no account,
       no wallet connect.</p>
 
@@ -97,12 +97,14 @@
   let countdownTimer = null;
   let selectedAmount = null;
   let selectedNet = 'tron';
+  let netPicked = false;                // until the buyer clicks, preselect the first network
   // Payment networks as the server reports them (/web/config `networks`); TRON-only
   // fallback until the config loads (or if an older server omits the field).
   const TRON_NET = { network: 'tron', label: 'TRON', asset: 'USDT', allowed_amounts: [5, 10] };
-  const NET_LABEL = { tron: 'TRON', base: 'Base', ethereum: 'Ethereum', x402: 'Base' };
-  const assetOf = rail => rail === 'tron' ? 'USDT' : 'USDC';
-  const tokenName = rail => rail === 'tron' ? 'USDT (TRC20)' : `USDC on ${NET_LABEL[rail] || rail}`;
+  const NET_LABEL = { tron: 'TRON', base: 'Base', ethereum: 'Ethereum', ethereum_usdt: 'Ethereum', x402: 'Base' };
+  const assetOf = rail => (rail === 'tron' || rail === 'ethereum_usdt') ? 'USDT' : 'USDC';
+  const tokenName = rail => rail === 'tron' ? 'USDT (TRC20)'
+    : rail === 'ethereum_usdt' ? 'USDT (ERC20) on Ethereum' : `USDC on ${NET_LABEL[rail] || rail}`;
   const nets = () => (cfg.networks && cfg.networks.length) ? cfg.networks : [TRON_NET];
   const netCfg = () => nets().find(n => n.network === selectedNet) || nets()[0];
   let currentToken = null;
@@ -184,7 +186,7 @@
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'denom' + (n.network === selectedNet ? ' sel' : '');
       b.innerHTML = `${n.asset} <small>${n.label}</small>`;
-      b.addEventListener('click', () => { selectedNet = n.network; renderNets(); renderDenoms(); });
+      b.addEventListener('click', () => { selectedNet = n.network; netPicked = true; renderNets(); renderDenoms(); });
       $('nets').appendChild(b);
     });
   }
@@ -217,6 +219,7 @@
   let rateNoted = false;
   fetch('/web/config').then(r => r.json()).then(c => {
     cfg = c;
+    if (!netPicked) selectedNet = nets()[0].network;   // server order: USDC Base first
     renderNets();
     renderDenoms();
     if (!rateNoted) { rateNoted = true;
@@ -322,7 +325,7 @@
     $('payAddrLabel').textContent = `To this ${NET_LABEL[rail] || rail} address`;
     $('chainWarn').classList.toggle('hidden', rail === 'tron');
     $('chainWarn').innerHTML = rail === 'tron' ? '' :
-      `Send <b>USDC</b> on the <b>${NET_LABEL[rail]}</b> network only — the same address on another chain, or another token, is not matched.`;
+      `Send <b>${assetOf(rail)}</b> on the <b>${NET_LABEL[rail]}</b> network only — the same address on another chain, or another token, is not matched.`;
     $('payAddr').textContent = info.deposit_address;
     $('expires').textContent = new Date(info.expires_at).toLocaleString();
     showQr(info.deposit_address);

@@ -80,7 +80,7 @@ async def tick(adapter: AdapterClient, tron: TronGridClient,
     await _expire_stale()
     await _scan_payments(tron)          # awaiting_payment → confirmed / underpaid / overpaid / aml_hold
     for client in (evm or {}).values():
-        await _scan_evm(client)         # same, for USDC on base / ethereum
+        await _scan_evm(client)         # same, for USDC / USDT on EVM rails
     await _deliver_confirmed(adapter)   # confirmed → emc_delivered
     await _notify_delivered()           # emc_delivered → notified
 
@@ -123,7 +123,7 @@ def _iso_minus(seconds: int) -> str:
 
 
 async def _scan_evm(client: EvmClient) -> None:
-    """USDC transfers to the shared EVM deposit address → match by exact amount tag.
+    """Token (USDC / USDT) transfers to the shared EVM deposit address → match by exact amount tag.
 
     Scans forward from a persisted per-chain cursor up to `head - confirmations`
     (deep enough to treat as final), in bounded eth_getLogs windows. The first scan
@@ -146,7 +146,7 @@ async def _scan_evm(client: EvmClient) -> None:
             if cursor >= safe:
                 break
             to = min(safe, cursor + settings.evm_scan_chunk_blocks)
-            for t in await client.usdc_transfers_to(settings.evm_deposit_address, cursor + 1, to):
+            for t in await client.token_transfers_to(settings.evm_deposit_address, cursor + 1, to):
                 await _process_evm_transfer(client, t)
             cursor = to
             await repository.set_chain_cursor(chain.name, cursor)
@@ -189,10 +189,10 @@ async def _process_evm_transfer(client: EvmClient, t) -> None:
         confirmations=chain.confirmations,
     )
     if order is None:
-        log.info("unmatched %s deposit %s: %.6f USDC from %s", chain.name, t.tx_hash,
-                 t.amount, t.from_address)
+        log.info("unmatched %s deposit %s: %.6f %s from %s", chain.name, t.tx_hash,
+                 t.amount, chain.asset, t.from_address)
         await alerts.unmatched_deposit(t.amount, t.from_address, t.tx_hash,
-                                       asset=f"USDC ({chain.label})")
+                                       asset=f"{chain.asset} ({chain.label})")
         return
     res = await aml.screen_evm_full(t.from_address, client)
     await repository.record_aml_check(
@@ -205,8 +205,8 @@ async def _process_evm_transfer(client: EvmClient, t) -> None:
         await alerts.aml_hold(order["id"], t.from_address, res.source)
         return
     await repository.update_status(order["id"], OrderStatus.CONFIRMED)
-    log.info("order %s confirmed: %.6f USDC on %s from %s",
-             order["id"], t.amount, chain.name, t.from_address)
+    log.info("order %s confirmed: %.6f %s on %s from %s",
+             order["id"], t.amount, chain.asset, chain.name, t.from_address)
 
 
 async def _scan_payments(tron: TronGridClient) -> None:

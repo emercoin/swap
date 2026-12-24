@@ -35,9 +35,10 @@ from .orders import asset_for, evm_enabled
 from .services import stats
 
 Network = Annotated[
-    Literal["tron", "base", "ethereum"],
+    Literal["tron", "base", "ethereum", "ethereum_usdt"],
     Field(description="payment network: 'tron' (USDT TRC20, default), 'base' or 'ethereum' "
-          "(USDC); see get_swap_config `networks` for what is enabled"),
+          "(USDC), 'ethereum_usdt' (USDT ERC20 on Ethereum); see get_swap_config "
+          "`networks` for what is enabled"),
 ]
 
 router = APIRouter(prefix="/web", tags=["web"])
@@ -79,8 +80,10 @@ class WebOrderResponse(BaseModel):
     token: str = Field(..., description="opaque handle to poll this order")
     order_id: int
     deposit_address: str
-    network: str = Field("tron", description="network to pay on: tron | base | ethereum")
-    asset: str = Field("USDT", description="token to send: USDT (tron) or USDC (EVM)")
+    network: str = Field("tron", description="network to pay on: "
+                         "tron | base | ethereum | ethereum_usdt")
+    asset: str = Field("USDT", description="token to send: USDT (tron, ethereum_usdt) "
+                       "or USDC (base, ethereum)")
     amount_usdt: float = Field(..., description="EXACT amount to send — pay this figure "
                                "(in `asset`; the field name predates USDC)")
     emc_amount: float
@@ -95,11 +98,12 @@ class WebStatusResponse(BaseModel):
     emc_amount: float
     destination_emc_address: str
     deposit_address: str = Field(..., description="where the payment goes (TRON address for "
-                                 "'tron', the EVM address for 'base'/'ethereum'/'x402')")
+                                 "'tron', the EVM address for the EVM rails and 'x402')")
     emc_txid: str | None = None
     expires_at: str
     rail: str = Field("tron", description="how the order is paid: 'tron' (USDT TRC20), "
-                      "'base' / 'ethereum' (USDC transfer) — all exact amount to the deposit "
+                      "'base' / 'ethereum' (USDC transfer), 'ethereum_usdt' (USDT transfer) "
+                      "— all exact amount to the deposit "
                       "address — or 'x402' (signed USDC authorization on Base)")
     asset: str = Field("USDT", description="token paid: USDT (tron) or USDC")
 
@@ -116,11 +120,12 @@ class WebConfigResponse(BaseModel):
         None, description="USDC-on-EVM payment via x402 (buy_emc_x402); null when disabled")
     networks: "list[NetworkConfig]" = Field(
         default_factory=list, description="networks buy_emc accepts (pass `network`), each "
-        "with its token, deposit address and denominations; tron is the default")
+        "with its token, deposit address and denominations; tron is the API default")
 
 
 class NetworkConfig(BaseModel):
-    network: str = Field(..., description="value for buy_emc `network`: tron | base | ethereum")
+    network: str = Field(..., description="value for buy_emc `network`: "
+                         "tron | base | ethereum | ethereum_usdt")
     label: str
     asset: str = Field(..., description="token to send: USDT or USDC")
     token_contract: str = Field(..., description="token contract on that chain")
@@ -330,21 +335,24 @@ async def web_config() -> WebConfigResponse:
 
 
 def networks_config() -> list[NetworkConfig]:
+    """Enabled networks in display order (the page renders them as-is): the EVM
+    rails in `evm_networks` order — USDC Base, USDC Ethereum, USDT Ethereum — then
+    USDT on TRON."""
     from .clients.evm import CHAINS
     out = []
+    for name in settings.evm_networks:
+        if evm_enabled(name):
+            c = CHAINS[name]
+            out.append(NetworkConfig(
+                network=name, label=c.label, asset=c.asset, token_contract=c.token,
+                deposit_address=settings.evm_deposit_address,
+                allowed_amounts=settings.evm_allowed_amounts.get(name, []),
+                confirmations=c.confirmations))
     if settings.deposit_address:
         out.append(NetworkConfig(
             network="tron", label="TRON", asset="USDT", token_contract=settings.usdt_contract,
             deposit_address=settings.deposit_address, allowed_amounts=settings.allowed_amounts,
             confirmations=settings.confirmations_required))
-    for name in settings.evm_networks:
-        if evm_enabled(name):
-            c = CHAINS[name]
-            out.append(NetworkConfig(
-                network=name, label=c.label, asset="USDC", token_contract=c.usdc,
-                deposit_address=settings.evm_deposit_address,
-                allowed_amounts=settings.evm_allowed_amounts.get(name, []),
-                confirmations=c.confirmations))
     return out
 
 

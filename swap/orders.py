@@ -6,7 +6,7 @@ of micro-units that makes the exact pay amount unique on that network. The buyer
 must pay that exact figure (per the terms, imprecise amounts are not tracked/refunded).
 
 Networks: `tron` (USDT TRC20, the original rail) and the EVM rails `base` /
-`ethereum` (USDC). An EVM tag is never the round figure: the EVM deposit address is
+`ethereum` (USDC) and `ethereum_usdt` (USDT on Ethereum). An EVM tag is never the round figure: the EVM deposit address is
 shared with x402 settlements and the operator's own wallet, where round amounts land.
 """
 from __future__ import annotations
@@ -164,7 +164,10 @@ def deposit_address_for(network: str) -> str:
 
 
 def asset_for(network: str) -> str:
-    return "USDT" if network == "tron" else "USDC"
+    if network == "tron":
+        return "USDT"
+    chain = CHAINS.get(network)
+    return chain.asset if chain else "USDC"           # x402 pays USDC
 
 
 def _to_response(row) -> BuyEmcResponse:

@@ -3,8 +3,8 @@
 
 ## What swap is
 
-swap (swap.emercoin.com) is a minimal cashier exposing one primitive: take USDT
-(TRON) or USDC (Base, Ethereum) and deliver EMC (Emercoin's coin) at a fixed rate to a destination Emercoin
+swap (swap.emercoin.com) is a minimal cashier exposing one primitive: take USDC
+(Base, Ethereum) or USDT (Ethereum, TRON) and deliver EMC (Emercoin's coin) at a fixed rate to a destination Emercoin
 address. It is positioned as **"pay for a service"**, not as an exchange: there is no
 order book, no quoting, no account, and no KYC at the supported amounts. The operator
 accepts personal liability; amounts are deliberately small.
@@ -15,7 +15,7 @@ touching a wallet), or the **user's own** address (a raw on-ramp).
 
 There are two ways to pay: **x402** (an agent signs a USDC authorization on Base and
 gets EMC in the same call — no tag, no gas for the payer) and a **plain transfer** of
-an exact tagged amount from any wallet (USDT on TRON, USDC on Base or Ethereum).
+an exact tagged amount from any wallet (USDC on Base or Ethereum, USDT on Ethereum or TRON).
 
 ## The primitive
 
@@ -30,7 +30,7 @@ an exact tagged amount from any wallet (USDT on TRON, USDC on Base or Ethereum).
 
 - Rate: fixed **1 USDT = 1 USDC = 10 EMC** (live value from get_swap_config).
 - Denominations: TRON **5 / 10 USDT** (below ~5, TRON gas dominates); Base
-  **1 / 5 / 10 USDC**; Ethereum **1 / 5 / 10 USDC**; x402 **1 / 5 / 10 USDC**.
+  **1 / 5 / 10 USDC**; Ethereum **1 / 5 / 10 USDC or USDT**; x402 **1 / 5 / 10 USDC**.
 - Confirmations: TRON finality (~19 blocks); Base 30 blocks (~1 min); Ethereum 12
   blocks (~2.5 min). x402 settles synchronously through the facilitator.
 - EMC is delivered on Emercoin mainnet. With x402 it is sent only after the USDC
@@ -58,8 +58,8 @@ payment after the order expired) is recorded but not attributed and not refunded
 
 Before any EMC is delivered, the payer is screened against the OFAC SDN
 sanctioned-address lists (TRON and EVM, refreshed periodically) and the token
-issuer's live on-chain freeze list (Tether USDT isBlackListed on TRON, Circle USDC
-isBlacklisted on Base / Ethereum). A plain-transfer hit puts the order on hold; an
+issuer's live on-chain freeze list (Tether USDT isBlackListed on TRON and Ethereum,
+Circle USDC isBlacklisted on Base / Ethereum). A plain-transfer hit puts the order on hold; an
 x402 payer on the list is refused before anything is charged.
 
 ## Three ways to use it
@@ -69,7 +69,7 @@ x402 payer on the list is refused before anything is charged.
    initialize handshake still works). Tools: get_swap_config (networks, amounts,
    rate), buy_emc_x402 (x402: terms in a PaymentRequired result, payment in
    _meta["x402/payment"], receipt in _meta["x402/payment-response"]), buy_emc (plain
-   transfer on tron / base / ethereum; optional idempotency_key for safe retries),
+   transfer on base / ethereum / ethereum_usdt / tron; optional idempotency_key for safe retries),
    get_order_status (poll by token), cancel_order (drop an unpaid order). No account,
    no API key, no callback.
 
@@ -80,8 +80,8 @@ x402 payer on the list is refused before anything is charged.
    HMAC-signed callback the service verifies with its per-service secret. Idempotent
    by (service, ref).
 
-3. **Web (humans)** — an exchanger page (pick USDT on TRON or USDC on Base /
-   Ethereum and an amount, enter an EMC address, pay the exact figure, watch it
+3. **Web (humans)** — an exchanger page (pick USDC on Base / Ethereum or USDT on
+   Ethereum / TRON and an amount, enter an EMC address, pay the exact figure, watch it
    settle) and an offer/terms page. No login.
 
 ## Where it fits

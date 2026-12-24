@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS orders (
     status              TEXT NOT NULL DEFAULT 'awaiting_payment',
     emc_txid            TEXT,                          -- set once delivered
     delivery_attempts   INTEGER NOT NULL DEFAULT 0,    -- failed EMC sends (retry cap)
-    rail                TEXT NOT NULL DEFAULT 'tron',  -- how it is paid: tron | base | ethereum (amount tag) | x402
+    rail                TEXT NOT NULL DEFAULT 'tron',  -- how it is paid: tron | base | ethereum | ethereum_usdt (amount tag) | x402
     expires_at          TEXT NOT NULL,
     created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_amount ON orders(amount_usdt);
 -- At most one ACTIVE order per amount tag (awaiting or mid-settlement). Terminal
 -- orders are excluded, so their tags become free for reuse. This is what keeps the
 -- matcher unambiguous (one awaiting order per amount) while allowing tag recycling.
--- Only the amount-tagged rails (tron, base, ethereum) use this: an x402 payment is
+-- Only the amount-tagged rails (tron, base, ethereum, ethereum_usdt) use this: an x402 payment is
 -- bound to its order by a signed authorization, so x402 orders carry the plain
 -- denomination and stay out. Tags are unique PER RAIL (a transfer is seen on one
 -- chain only). (Earlier names: idx_orders_active_amount, then
@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS x402_payments (
 );
 
 -- EVM scan cursor: last block fully scanned for USDC transfers to the deposit
--- address, per chain (base, ethereum). Missing row = start from the current head.
+-- address, per rail (base, ethereum, ethereum_usdt). Missing row = start from the current head.
 CREATE TABLE IF NOT EXISTS chain_cursors (
     chain       TEXT PRIMARY KEY,
     last_block  INTEGER NOT NULL,
